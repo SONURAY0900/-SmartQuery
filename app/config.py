@@ -23,8 +23,8 @@ GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # -------------------------------
 
 MODELS = {
-    "intent": "llama-3.1-8b-instant",
-    "generator": "llama-3.1-8b-instant",
-    "validator": "llama-3.1-8b-instant",
-    "explainer": "llama-3.1-8b-instant"
+    "intent": "openai/gpt-oss-120b",
+    "generator": "openai/gpt-oss-120b",
+    "validator": "openai/gpt-oss-120b",
+    "explainer": "openai/gpt-oss-20b"
 }
