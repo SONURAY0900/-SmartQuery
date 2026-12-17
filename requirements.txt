@@ -4,3 +4,4 @@ requests
 pymssql
 python-dotenv
 jinja2
+sqlglot==27.29.0

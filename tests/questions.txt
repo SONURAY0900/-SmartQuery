@@ -1,0 +1,50 @@
+Top 10 products by revenue|TOP (10) p.Name,SUM(d.LineTotal) AS Revenue FROM Production.Product p JOIN Sales.SalesOrderDetail d ON p.ProductID=d.ProductID GROUP BY p.ProductID,p.Name ORDER BY Revenue DESC|Bike,240;Bell,30
+Which products have never been ordered?|p.Name FROM Production.Product p WHERE NOT EXISTS (SELECT 1 FROM Sales.SalesOrderDetail d WHERE p.ProductID=d.ProductID)|Lock
+Show top 5 product names alphabetically|TOP (5) Name FROM Production.Product ORDER BY Name|Bell;Bike;Lock
+Which product made us the most money?|TOP (1) p.Name FROM Sales.SalesOrderDetail d JOIN Production.Product p ON d.ProductID=p.ProductID GROUP BY p.Name ORDER BY SUM(d.LineTotal) DESC|Bike
+What is the average list price?|AVG(ListPrice) AS Price FROM Production.Product|50
+How many products are there?|COUNT(*) AS N FROM Production.Product|3
+Show red items|Name FROM Production.Product WHERE Color='Red'|Bike
+Which colors are available?|DISTINCT Color FROM Production.Product ORDER BY Color|Black;Red
+List items priced below 35|Name FROM Production.Product WHERE ListPrice<35|Bell
+Which product costs the most at list price?|TOP (1) Name FROM Production.Product ORDER BY ListPrice DESC|Bike
+Total revenue by year|YEAR(OrderDate) AS Y,SUM(TotalDue) AS Total FROM Sales.SalesOrderHeader GROUP BY YEAR(OrderDate) ORDER BY Y|2023,110;2024,160
+Show sales by month for 2024|MONTH(OrderDate) AS M,SUM(TotalDue) AS Total FROM Sales.SalesOrderHeader WHERE YEAR(OrderDate)=2024 GROUP BY MONTH(OrderDate) ORDER BY M|1,100;2,60
+How many orders were placed?|COUNT(*) AS N FROM Sales.SalesOrderHeader|3
+What was the largest order total?|MAX(TotalDue) AS Amount FROM Sales.SalesOrderHeader|110
+What is the typical order value on average?|AVG(TotalDue) AS Amount FROM Sales.SalesOrderHeader|90
+Count orders over 90|COUNT(*) AS N FROM Sales.SalesOrderHeader WHERE TotalDue>90|2
+What did customers spend altogether?|SUM(TotalDue) AS Total FROM Sales.SalesOrderHeader|270
+Find the earliest order date|MIN(OrderDate) AS FirstOrder FROM Sales.SalesOrderHeader|2023-12-01
+When was our most recent sale?|MAX(OrderDate) AS Recent FROM Sales.SalesOrderHeader|2024-02-01
+Top 5 salespeople by total sales, show their IDs|TOP (5) SalesPersonID,SUM(TotalDue) AS Amount FROM Sales.SalesOrderHeader GROUP BY SalesPersonID ORDER BY Amount DESC|7,170;8,100
+How many units were sold?|SUM(OrderQty) AS Units FROM Sales.SalesOrderDetail|6
+Which product IDs sold at least three units?|ProductID FROM Sales.SalesOrderDetail GROUP BY ProductID HAVING SUM(OrderQty)>=3 ORDER BY ProductID|1;2
+How many distinct products sold?|COUNT(DISTINCT ProductID) AS N FROM Sales.SalesOrderDetail|2
+Total the line amounts per order|SalesOrderID,SUM(LineTotal) AS Amount FROM Sales.SalesOrderDetail GROUP BY SalesOrderID ORDER BY SalesOrderID|1,110;2,100;3,60
+How many line items were on order 1?|COUNT(*) AS N FROM Sales.SalesOrderDetail WHERE SalesOrderID=1|2
+List customer IDs with no orders|c.CustomerID FROM Sales.Customer c LEFT JOIN Sales.SalesOrderHeader h ON c.CustomerID=h.CustomerID WHERE h.SalesOrderID IS NULL|3
+Which customer ID spent the most?|TOP (1) CustomerID FROM Sales.SalesOrderHeader GROUP BY CustomerID ORDER BY SUM(TotalDue) DESC|1
+Count repeat buyers|COUNT(*) AS N FROM (SELECT CustomerID FROM Sales.SalesOrderHeader GROUP BY CustomerID HAVING COUNT(*)>1) AS repeats|1
+Show customer first names alphabetically|p.FirstName FROM Sales.Customer c JOIN Person.Person p ON c.PersonID=p.BusinessEntityID ORDER BY p.FirstName|Ava;Ben;Raj
+How many registered customers?|COUNT(*) AS N FROM Sales.Customer|3
+How many employees are on file?|COUNT(*) AS N FROM HumanResources.Employee|2
+List job titles alphabetically|DISTINCT JobTitle FROM HumanResources.Employee ORDER BY JobTitle|Clerk;Manager
+Who was hired first, by employee key?|TOP (1) BusinessEntityID FROM HumanResources.Employee ORDER BY HireDate|7
+Which staff were hired after 2020?|BusinessEntityID FROM HumanResources.Employee WHERE HireDate>'2020-12-31'|8
+List employee first names by hire date|p.FirstName FROM HumanResources.Employee e JOIN Person.Person p ON p.BusinessEntityID=e.BusinessEntityID ORDER BY e.HireDate|Jo;Mo
+List department names alphabetically|Name FROM HumanResources.Department ORDER BY Name|Finance;Sales
+Which department has the most current employees?|TOP (1) d.Name FROM HumanResources.Department d JOIN HumanResources.EmployeeDepartmentHistory h ON h.DepartmentID=d.DepartmentID WHERE h.EndDate IS NULL GROUP BY d.Name ORDER BY COUNT(*) DESC|Sales
+How many departments are there?|COUNT(*) AS N FROM HumanResources.Department|2
+How many previous department assignments ended?|COUNT(*) AS N FROM HumanResources.EmployeeDepartmentHistory WHERE EndDate IS NOT NULL|1
+How many current assignments does employee 7 have?|COUNT(*) AS N FROM HumanResources.EmployeeDepartmentHistory WHERE EndDate IS NULL AND BusinessEntityID=7|1
+Total units in inventory|SUM(Quantity) AS Units FROM Production.ProductInventory|35
+Show stock by product ID|ProductID,SUM(Quantity) AS Units FROM Production.ProductInventory GROUP BY ProductID ORDER BY ProductID|1,5;2,30
+Which items have less than ten units in total stock among stocked products?|p.Name FROM Production.Product p JOIN Production.ProductInventory i ON p.ProductID=i.ProductID GROUP BY p.Name HAVING SUM(i.Quantity)<10|Bike
+How many warehouses hold stock?|COUNT(DISTINCT LocationID) AS N FROM Production.ProductInventory WHERE Quantity>0|2
+What is the quantity at location 2?|SUM(Quantity) AS Qty FROM Production.ProductInventory WHERE LocationID=2|3
+List suppliers alphabetically|Name FROM Purchasing.Vendor ORDER BY Name|Acme;Zen
+Which vendor has the largest purchase total?|TOP (1) v.Name FROM Purchasing.Vendor v JOIN Purchasing.PurchaseOrderHeader h ON v.BusinessEntityID=h.VendorID GROUP BY v.Name ORDER BY SUM(h.TotalDue) DESC|Zen
+How many purchase orders exist?|COUNT(*) AS N FROM Purchasing.PurchaseOrderHeader|3
+What did we spend on purchases?|SUM(TotalDue) AS Spend FROM Purchasing.PurchaseOrderHeader|150
+Show purchase totals by vendor ID in descending spend order|VendorID,SUM(TotalDue) AS Spend FROM Purchasing.PurchaseOrderHeader GROUP BY VendorID ORDER BY Spend DESC|2,100;1,50

@@ -1,142 +1,79 @@
-# from app.agents.intent import analyze_intent
-# from app.agents.generator import generate_sql
-# from app.agents.explainer import explain_sql  
+import logging
+import re
 
-# from app.sql_guard import guard_sql
-# def orchestrate(userquery: str):
-#     try:
-#         # 1️⃣ Intent Detection (The Gatekeeper)
-#         # We use the new semantic analyzer we built
-#         intent = analyze_intent(userquery)
-        
-#         # 🛑 CASE 1: General Chat / Off-Topic
-#         if intent == "off_topic":
-#             return {
-#                 "type": "chat",
-#                 "message": "👋 I am the AdventureWorks SQL Agent. I can help you with Sales, HR, Purchasing, and Inventory data. Try asking: 'Who are our top vendors?'",
-#                 "sql": None,
-#                 "explanation": []
-#             }
+import pymssql
 
-#         # 🚀 CASE 2: Database Query (Valid SQL)
-        
-#         # 2️⃣ SQL Generation
-#         sql = generate_sql(userquery)
-
-#         # 🔁 Retry Logic: If model failed to give raw SQL, try one more time
-#         if not sql.strip().lower().startswith("select"):
-#             sql = generate_sql(
-#                 "CRITICAL: RETURN ONLY SQL. NO TEXT. \n" + userquery
-#             )
-
-#         # Defensive cleanup
-#         sql = sql.replace("`", "").strip()
-
-#         # 3️⃣ Security Guard (Raises error if unsafe)
-#         guard_sql(sql)
-
-#         # 4️⃣ Explanation (Returns the new clean List of steps)
-#         explanation_steps = explain_sql(sql)
-
-#         return {
-#             "type": "sql",
-#             "sql": sql,
-#             "explanation": explanation_steps, # This is now a List[]
-#             "message": "Query generated successfully."
-#         }
-
-#     except Exception as e:
-#         # 🔴 Error Handling: Return safe error state
-#         return {
-#             "type": "error",
-#             "sql": "SELECT 'Error detected' AS Status",
-#             "explanation": [str(e)], # Wrap error in a list for consistency
-#             "message": f"Error: {str(e)}"
-#         }
-
-from app.agents.intent import analyze_intent
-from app.agents.generator import generate_sql
 from app.agents.explainer import explain_sql
-from app.sql_guard import guard_sql
+from app.agents.generator import generate_sql
+from app.db import execute_sql
+from app.schema_loader import load_schema
+from app.sql_guard import guard_sql, InvalidQuery
+
+logger = logging.getLogger(__name__)
 
 
-MAX_SQL_RETRIES = 1  # ⚠️ never increase (safety)
+class QuestionError(Exception):
+    def __init__(self, message, status=422):
+        super().__init__(message)
+        self.status = status
 
 
-def orchestrate(userquery: str):
+# Only retry correctable SQL errors, never login, network or permission failures.
+SQL_FEEDBACK = {
+    102: "Correct SQL Server syntax.",
+    156: "Check reserved words and T-SQL syntax.",
+    207: "Check column names against the schema.",
+    208: "Check schema and table names.",
+    209: "Qualify ambiguous column names.",
+    245: "Check data types and conversions.",
+    4104: "Check table aliases and joins.",
+    8120: "Group every non-aggregated expression.",
+    8134: "Protect divisors with NULLIF.",
+}
+
+
+def orchestrate(question):
+    catalog = load_schema()
+    if not catalog.columns:
+        raise QuestionError("No data tables are visible. Check database permissions.", 503)
+    previous = feedback = ""
+    for attempt in range(2):
+        schema = catalog.describe(question, expanded=bool(attempt))
+        try:
+            previous = generate_sql(question, schema, previous, feedback)
+        except Exception as exc:
+            logger.warning("SQL generation failed (%s)", type(exc).__name__)
+            raise QuestionError("The AI service is unavailable. Please retry shortly.", 503) from exc
+
+        candidate = re.sub(r"^```(?:tsql|sql)?\s*|\s*```$", "", previous, flags=re.I).strip()
+        label = candidate.rstrip(";").strip().upper()
+        if label == "OFF_TOPIC":
+            raise QuestionError("Ask a question about the AdventureWorks data.")
+        if label == "CLARIFY":
+            raise QuestionError("Please specify what to measure, for which records and time period.")
+        if label == "UNAVAILABLE":
+            feedback = "Look for related tables, alternative column names and join paths."
+            if attempt:
+                raise QuestionError("I couldn't find the data needed for this question. Try naming the metric and subject.")
+            continue
+        try:
+            sql = guard_sql(candidate, catalog)
+            data = execute_sql(sql)
+            break
+        except InvalidQuery as exc:
+            feedback = str(exc)
+        except pymssql.Error as exc:
+            code = exc.args[0] if exc.args else None
+            if code not in SQL_FEEDBACK:
+                raise
+            feedback = SQL_FEEDBACK[code]
+        logger.info("Query attempt %d rejected: %s", attempt + 1, feedback[:180])
+    else:
+        raise QuestionError("I couldn't produce a valid read-only query. Please clarify the metric or filters.")
+
     try:
-        # 1️⃣ Intent Detection (LLM-based)
-        intent = analyze_intent(userquery)
-
-        # 🛑 Off-topic / Chat
-        if intent == "off_topic":
-            return {
-                "type": "chat",
-                "message": (
-                    "I am the AdventureWorks SQL Agent. "
-                    "I can help with Sales, HR, Purchasing, and Inventory data. "
-                    "Example: 'List all employees and their departments.'"
-                ),
-                "sql": None,
-                "explanation": []
-            }
-
-        # 2️⃣ SQL Generation (first attempt)
-        sql = generate_sql(userquery)
-
-        if not sql.strip().lower().startswith("select"):
-            sql = generate_sql(
-                "RETURN ONLY A VALID SQL SERVER SELECT QUERY.\n" + userquery
-            )
-
-        sql = sql.replace("`", "").strip()
-
-        # 3️⃣ Guard + Auto-Repair Loop
-        attempts = 0
-        while True:
-            try:
-                guard_sql(sql)
-                break  # ✅ SQL is valid
-            except Exception as guard_error:
-                if attempts >= MAX_SQL_RETRIES:
-                    raise guard_error
-
-                # 🔁 Auto-fix with explicit correction
-                correction_prompt = f"""
-The following SQL is INVALID for AdventureWorks:
-
-ERROR:
-{str(guard_error)}
-
-RULES:
-- Use ONLY real columns from schema
-- NEVER use EmployeeID
-- Use BusinessEntityID instead
-- NEVER invent columns
-- RETURN SQL ONLY
-
-FIX THIS SQL:
-{sql}
-"""
-                sql = generate_sql(correction_prompt)
-                sql = sql.replace("`", "").strip()
-                attempts += 1
-
-        # 4️⃣ Explanation (human-readable)
-        explanation_steps = explain_sql(sql)
-
-        return {
-            "type": "sql",
-            "sql": sql,
-            "explanation": explanation_steps,
-            "message": "Query generated successfully."
-        }
-
-    except Exception as e:
-        # 🔴 Final Safe Failure
-        return {
-            "type": "error",
-            "sql": "SELECT 'Error detected' AS Status;",
-            "explanation": [str(e)],
-            "message": f"Error: {str(e)}"
-        }
+        steps = explain_sql(sql)
+    except Exception:
+        logger.warning("Explanation unavailable")
+        steps = []
+    return {"sql": sql, "data": data, "explanation": steps}

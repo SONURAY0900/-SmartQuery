@@ -326,7 +326,7 @@ footer p b { color:var(--ink2); font-weight:500; }
     <span class="topbar-tag">AdventureWorks</span>
   </div>
   <div class="topbar-right">
-    <div class="db-pill"><div class="db-dot"></div><span>Connected</span></div>
+    {% include 'connection.html' %}
     <a href="/" class="back-link">← Back to App</a>
     <div class="theme-toggle" onclick="toggleTheme()" title="Switch theme">
       <span class="toggle-label" id="toggleLabel">Dark</span>

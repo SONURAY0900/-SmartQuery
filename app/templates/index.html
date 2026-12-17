@@ -737,7 +737,7 @@ footer p b { color:var(--ink2); font-weight:500; }
 
   <div style="display:none;"></div>
   <div class="topbar-right">
-    <div class="db-pill"><div class="db-dot"></div><span>Connected</span></div>
+    {% include 'connection.html' %}
     <span class="date-chip" id="currentDate"></span>
     <a href="/history" class="about-link">History</a>
     <a href="/about" class="about-link">About Project</a>
@@ -1224,11 +1224,13 @@ async function submitQuery(){
     const data=await res.json();
     stopLoader();
 
-    if(data.status==='error'){
+    if(!res.ok || data.status!=='success'){
+      checkDatabase();
       showError(data.message||'An error occurred.');
       document.getElementById('emptyState').style.display='flex';
       heroError(); return;
     }
+    checkDatabase();
     heroDone();
 
     if(data.sql){
@@ -1248,7 +1250,8 @@ async function submitQuery(){
           const li=document.createElement('li');
           li.className='step-item';
           li.style.animationDelay=(i*60)+'ms';
-          li.innerHTML=`<span class="step-num">${String(i+1).padStart(2,'0')}</span><span class="step-text">${step}</span>`;
+          li.innerHTML=`<span class="step-num">${String(i+1).padStart(2,'0')}</span><span class="step-text"></span>`;
+          li.lastElementChild.textContent=step;
           ul.appendChild(li);
         }
       });
@@ -1258,7 +1261,7 @@ async function submitQuery(){
   }catch(err){
     stopLoader();
     heroError();
-    showError('Cannot reach server. Make sure the backend is running on port 8000.');
+    showError('Could not read the server response. Please retry.');
     document.getElementById('emptyState').style.display='flex';
     console.error(err);
   }finally{

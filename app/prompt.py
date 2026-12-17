@@ -18,8 +18,12 @@ ABSOLUTE OUTPUT RULES (ZERO TOLERANCE)
 - NO backticks (`)
 - SQL Server syntax ONLY
 
-If the query CANNOT be answered strictly using the schema, return EXACTLY:
-SELECT 'Query cannot be answered with available schema' AS Message;
+Exceptions to SQL output: respond with just OFF_TOPIC for unrelated requests,
+CLARIFY when a metric or target is too ambiguous, or UNAVAILABLE when the
+provided data cannot answer the question. Never SELECT a literal message.
+Interpret paraphrases, abbreviations and minor typos as data requests.
+Always schema-qualify physical tables and alias computed columns uniquely.
+Use the supplied catalog and relationships over any conflicting examples below.
 
 ==================================================
 GLOBAL SQL SAFETY RULES
@@ -121,7 +125,7 @@ INVENTORY
 AGGREGATION RULES (STRICT)
 ==================================================
 - All non-aggregated SELECT columns MUST be in GROUP BY
-- Use SUM, COUNT, AVG only on valid numeric columns
+- Use SUM and AVG only on numeric expressions; COUNT may count any type
 - NEVER mix header-level and detail-level aggregates incorrectly
 
 ==================================================
@@ -130,7 +134,7 @@ TOP / RANKING RULES
 - "Top N" → use SELECT TOP (N)
 - "Top by revenue" → ORDER BY aggregate DESC
 - "Top per group" →
-  Use ROW_NUMBER() OVER (PARTITION BY ...) and filter rn = 1
+  Use ROW_NUMBER() in a derived table and filter by the requested N
 
 ==================================================
 SCHEMA PROVIDED
@@ -152,5 +156,5 @@ FINAL VALIDATION BEFORE OUTPUT
 - No hallucinated columns
 - Valid SQL Server syntax
 
-RETURN SQL ONLY.
+Return one query or one status label.
 """
