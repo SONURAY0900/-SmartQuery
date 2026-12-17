@@ -8,7 +8,7 @@ from app.agents.generator import generate_sql
 from app.db import execute_sql
 from app.llm_client import ProviderError
 from app.schema_loader import load_schema
-from app.sql_guard import guard_sql, InvalidQuery
+from app.sql_guard import guard_sql, InvalidQuery, UnsupportedField
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,10 @@ def orchestrate(question):
             sql = guard_sql(candidate, catalog, question)
             data = execute_sql(sql)
             break
+        except UnsupportedField as exc:
+            if attempt:
+                raise QuestionError("Sorry, I couldn't find a matching field in AdventureWorks 2016. Could you try a related property?") from exc
+            feedback = str(exc)
         except InvalidQuery as exc:
             feedback = str(exc)
         except pymssql.Error as exc:

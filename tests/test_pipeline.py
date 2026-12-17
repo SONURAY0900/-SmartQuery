@@ -275,3 +275,38 @@ def test_provider_bad_key(monkeypatch):
     with pytest.raises(llm.ProviderError) as error:
         llm.call_llm("primary","question")
     assert error.value.status == 401 and post.call_count == 1
+
+
+def test_incomplete_response_retries_once(monkeypatch):
+    from app import llm_client as llm
+    monkeypatch.setattr(llm, "GROQ_API_KEY", "test")
+    monkeypatch.setattr(llm, "_cooldowns", {})
+    partial = Mock(status_code=200)
+    partial.json.return_value = {"choices": [{"finish_reason": "length", "message": {"content":"SELECT"}}]}
+    full = Mock(status_code=200)
+    full.json.return_value = {"choices":[{"message":{"content":"complete"}}]}
+    post = Mock(side_effect=[partial, full, partial, partial])
+    monkeypatch.setattr(llm.requests, "post", post)
+    assert llm.call_llm("primary", "test") == "complete"
+    assert post.call_args_list[1].kwargs["json"]["model"] != "primary"
+    assert post.call_args_list[1].kwargs["json"]["max_tokens"] > post.call_args_list[0].kwargs["json"]["max_tokens"]
+    with pytest.raises(llm.ProviderError):
+        llm.call_llm("primary", "test")
+    assert post.call_count == 4
+
+
+@pytest.mark.parametrize("field", ["CarbonFootprintKg", "WarrantyDuration", "RecyclingScore"])
+def test_unsupported_relabeling(api, field, monkeypatch):
+    api.return_value = f"SELECT ListPrice AS {field} FROM Production.Product"
+    execute = Mock()
+    monkeypatch.setattr(pipeline, "execute_sql", execute)
+    response = ask(f"Which products have a {field}?")
+    assert response.status_code == 422 and "AdventureWorks 2016" in response.text
+    execute.assert_not_called()
+
+
+def test_friendly_note_after_invalid_alias(api):
+    api.side_effect = ["SELECT ListPrice AS SustainabilityIndex FROM Production.Product",
+                       "UNAVAILABLE Sorry, I couldn't find a sustainability index in the product data."]
+    response = ask("List sustainability index by product")
+    assert response.status_code == 422 and "sustainability index" in response.text

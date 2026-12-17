@@ -2,6 +2,7 @@
 import re
 import sqlglot
 from sqlglot import exp
+from app.schema_loader import words, RELATED
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
@@ -9,6 +10,36 @@ from sqlglot.optimizer.scope import traverse_scope
 
 class InvalidQuery(ValueError):
     pass
+
+
+class UnsupportedField(InvalidQuery):
+    pass
+
+
+def check_field_aliases(tree, question, catalog):
+    """Reject an invented property copied from the question onto an unrelated column."""
+    requested = words(question)
+    names = words(" ".join(t + " " + " ".join(cols) for t, cols in catalog.columns.items()))
+    for item in tree.selects:
+        if not item.alias:
+            continue
+        source = item.unalias()
+        if not isinstance(source, exp.Column):
+            continue
+        tokens = words(source.name)
+        alias = words(item.alias)
+        if tokens & alias:
+            continue
+        for group in RELATED:
+            terms = words(group)
+            if tokens & terms:
+                tokens.update(terms)
+        unsupported = (requested & alias) - names - tokens
+        if unsupported and not re.search(r"\b(alias|rename|label)\b", question, re.I):
+            raise UnsupportedField(
+                f"Do not relabel {source.name} as {item.alias}. "
+                "Return UNAVAILABLE with a friendly note if the requested field is absent."
+            )
 
 
 def name_results(tree):
@@ -69,6 +100,7 @@ def guard_sql(sql, catalog, question=""):
                    for projection in tree.selects for node in projection.walk()):
             raise InvalidQuery("Select a real column or aggregate.")
         exclude_unassigned(tree, question)
+        check_field_aliases(tree, question, catalog)
         name_results(tree)
         qualify(tree.copy(), dialect="tsql", schema=schema, infer_schema=False,
                 validate_qualify_columns=True, quote_identifiers=False)

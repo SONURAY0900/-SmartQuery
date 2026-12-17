@@ -40,8 +40,9 @@ def call_llm(model, prompt, *, optional=False):
     models = list(dict.fromkeys([model, MODELS["explainer"]]))
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
     payload = {"messages": [{"role": "user", "content": prompt}],
-               "temperature": 0, "max_tokens": 1536}
+               "temperature": 0, "max_tokens": 2304}
     deadline = time.monotonic() + 35
+    incomplete = False
     for attempt in range(1 if optional else 3):
         now = time.monotonic()
         with _lock:
@@ -70,7 +71,14 @@ def call_llm(model, prompt, *, optional=False):
                 return text.strip()
             except (KeyError, IndexError, ValueError, TypeError) as exc:
                 logger.warning("Groq incomplete response model=%s status=200", ready)
-                raise ProviderError("incomplete") from exc
+                if incomplete or optional or attempt == 2 or time.monotonic() >= deadline:
+                    raise ProviderError("incomplete") from exc
+                # A reasoning model can exhaust its budget before emitting any SQL.
+                # Never execute partial content. Prefer another available model once.
+                incomplete = True
+                models = [m for m in models if m != ready] + [ready]
+                payload["max_tokens"] = 4096
+                continue
 
         wait = retry_seconds(response.headers.get("Retry-After"))
         logger.warning("Groq model=%s status=%d attempt=%d backoff=%ds",
