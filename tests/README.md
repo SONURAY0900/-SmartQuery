@@ -11,3 +11,9 @@ metadata to Groq, and runs model and reference SELECTs on the configured SQL Ser
 Only use with authorization for this data sharing and a read-only database login.
 No history is saved. Review mismatches for column order, tied rankings or valid
 alternative interpretations. A match on empty results is not proof of correctness.
+
+For a local machine without a working native pymssql driver, install the test
+dependencies and run `python -m tests.live_local` from the repository root.
+This runs the same live checks with python-tds, loading GROQ_API_KEY and
+DB_PASSWORD from the environment or the ignored .env file. Never commit keys.
+The read-only connection flag is a routing hint. Use a read-only SQL login.
