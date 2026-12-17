@@ -6,6 +6,7 @@ import pymssql
 from app.agents.explainer import explain_sql
 from app.agents.generator import generate_sql
 from app.db import execute_sql
+from app.llm_client import ProviderError
 from app.schema_loader import load_schema
 from app.sql_guard import guard_sql, InvalidQuery
 
@@ -36,11 +37,18 @@ def orchestrate(question):
     catalog = load_schema()
     if not catalog.columns:
         raise QuestionError("No data tables are visible. Check database permissions.", 503)
-    previous = feedback = ""
+    previous = feedback = requested = ""
     for attempt in range(2):
-        schema = catalog.describe(question, expanded=bool(attempt))
+        schema = catalog.describe(question, expanded=bool(attempt), requested=requested)
         try:
             previous = generate_sql(question, schema, previous, feedback)
+        except ProviderError as exc:
+            logger.warning("Generation unavailable: provider status=%s", exc.status)
+            if exc.status == 429:
+                raise QuestionError(
+                    f"The AI service is busy. Please try again in {max(1, exc.retry_after)} seconds.",
+                    429) from exc
+            raise QuestionError("The AI service is temporarily unavailable. Please try again shortly.", 503) from exc
         except Exception as exc:
             logger.warning("SQL generation failed (%s)", type(exc).__name__)
             raise QuestionError("The AI service is unavailable. Please retry shortly.", 503) from exc
@@ -51,20 +59,28 @@ def orchestrate(question):
             raise QuestionError("Ask a question about the AdventureWorks data.")
         if label == "CLARIFY":
             raise QuestionError("Please specify what to measure, for which records and time period.")
-        if label == "UNAVAILABLE":
+        if re.match(r"^(UNAVAILABLE|NEED)\b", label):
+            requested = candidate.partition(" ")[2][:350]
             feedback = "Look for related tables, alternative column names and join paths."
             if attempt:
-                raise QuestionError("I couldn't find the data needed for this question. Try naming the metric and subject.")
+                note = re.sub(r"^UNAVAILABLE[:\s-]*", "", candidate, flags=re.I).strip()
+                if (label.startswith("UNAVAILABLE") and note and len(note) <= 260
+                        and not re.search(r"\bSELECT\b|[<>]", note, re.I)):
+                    raise QuestionError("I checked AdventureWorks 2016. " + note)
+                raise QuestionError("Sorry, I couldn't find a matching table or column in AdventureWorks 2016. Try asking about a related field.")
             continue
         try:
-            sql = guard_sql(candidate, catalog)
+            sql = guard_sql(candidate, catalog, question)
             data = execute_sql(sql)
             break
         except InvalidQuery as exc:
             feedback = str(exc)
         except pymssql.Error as exc:
             code = exc.args[0] if exc.args else None
-            if code not in SQL_FEEDBACK:
+            if type(exc).__name__ == "ColumnsWithoutNamesError":
+                feedback = "Assign a unique AS alias to every result column."
+                continue
+            if not isinstance(code, int) or code not in SQL_FEEDBACK:
                 raise
             feedback = SQL_FEEDBACK[code]
         logger.info("Query attempt %d rejected: %s", attempt + 1, feedback[:180])

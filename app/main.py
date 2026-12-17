@@ -397,7 +397,7 @@ def health():
         connected = check_database()
     except Exception:
         connected = False
-    return JSONResponse({"connected": connected}, status_code=200 if connected else 503,
+    return JSONResponse({"connected": connected, "revision": os.getenv("RENDER_GIT_COMMIT", "")[:12]}, status_code=200 if connected else 503,
                         headers={"Cache-Control": "no-store"})
 
 

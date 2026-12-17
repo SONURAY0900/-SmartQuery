@@ -1,78 +1,83 @@
+"""Bounded Groq retries with shared per-model cooldowns. Never log prompts or keys."""
+import logging
+import math
 import os
 import time
+from email.utils import parsedate_to_datetime
+from threading import Lock
+
 import requests
 
-# -------------------------------
-# GROQ CONFIG
-# -------------------------------
+from app.config import MODELS
+
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-
-# -------------------------------
-# Tunable parameters
-# -------------------------------
-REQUEST_TIMEOUT = 60
-MAX_TOKENS = 2048
-RETRIES = 2
-RETRY_DELAY = 2
+logger = logging.getLogger(__name__)
+_lock = Lock()
+_cooldowns = {}
 
 
-def call_llm(model: str, prompt: str, *, optional=False) -> str:
-    """
-    Unified LLM caller (Groq-compatible, OpenAI-style).
-    KEEP FUNCTION NAME: call_llm (required by architecture)
-    """
+class ProviderError(Exception):
+    def __init__(self, status, retry_after=0):
+        super().__init__(f"Groq status {status}")
+        self.status = status
+        self.retry_after = retry_after
 
-    if not GROQ_API_KEY:
-        raise Exception("GROQ_API_KEY not set in environment variables")
 
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
-    }
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0,
-        "max_tokens": MAX_TOKENS
-    }
-
-    if "gpt-oss" in model:
-        payload["reasoning_effort"] = "low"
-
-    last_error = None
-
-    attempts = 1 if optional else RETRIES
-    for attempt in range(attempts):
+def retry_seconds(value):
+    try:
+        return max(1, math.ceil(float(value)))
+    except (TypeError, ValueError, OverflowError):
         try:
-            response = requests.post(
-                GROQ_API_URL,
-                headers=headers,
-                json=payload,
-                timeout=10 if optional else REQUEST_TIMEOUT
-            )
+            return max(1, math.ceil(parsedate_to_datetime(value).timestamp() - time.time()))
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return 5
 
-            if response.status_code != 200:
-                last_error = f"HTTP {response.status_code}: {response.text}"
-                raise Exception(last_error)
 
-            data = response.json()
+def call_llm(model, prompt, *, optional=False):
+    if not GROQ_API_KEY:
+        raise ProviderError("missing_key")
+    models = list(dict.fromkeys([model, MODELS["explainer"]]))
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    payload = {"messages": [{"role": "user", "content": prompt}],
+               "temperature": 0, "max_tokens": 1536}
+    deadline = time.monotonic() + 35
+    for attempt in range(1 if optional else 3):
+        now = time.monotonic()
+        with _lock:
+            ready = min(models, key=lambda m: max(now, _cooldowns.get(m, 0)))
+            delay = max(0, _cooldowns.get(ready, 0) - now)
+        if delay:
+            if optional or delay > 10 or now + delay >= deadline:
+                raise ProviderError(429, math.ceil(delay))
+            time.sleep(delay)
+        payload["model"] = ready
+        if "gpt-oss" in ready:
+            payload["reasoning_effort"] = "low"
+        try:
+            response = requests.post(GROQ_API_URL, headers=headers, json=payload.copy(),
+                                     timeout=(5, 10 if optional else 25))
+        except requests.RequestException as exc:
+            logger.warning("Groq network failure model=%s type=%s", ready, type(exc).__name__)
+            raise ProviderError("network") from exc
+        status = response.status_code
+        if status == 200:
+            try:
+                choice = response.json()["choices"][0]
+                text = choice["message"]["content"]
+                if not isinstance(text, str) or not text.strip() or choice.get("finish_reason") == "length":
+                    raise ValueError()
+                return text.strip()
+            except (KeyError, IndexError, ValueError, TypeError) as exc:
+                logger.warning("Groq incomplete response model=%s status=200", ready)
+                raise ProviderError("incomplete") from exc
 
-            if "choices" in data and data["choices"]:
-                content = data["choices"][0]["message"]["content"]
-                return content.strip()
-
-            last_error = "Invalid Groq response format"
-            raise Exception(last_error)
-
-        except Exception as e:
-            last_error = str(e)
-            if attempt < attempts - 1:
-                time.sleep(RETRY_DELAY)
-            else:
-                break
-
-    raise Exception(f"LLM call failed: {last_error}")
+        wait = retry_seconds(response.headers.get("Retry-After"))
+        logger.warning("Groq model=%s status=%d attempt=%d backoff=%ds",
+                       ready, status, attempt + 1, wait)
+        if status not in (429, 500, 502, 503, 504) or optional:
+            raise ProviderError(status)
+        with _lock:
+            _cooldowns[ready] = max(_cooldowns.get(ready, 0), time.monotonic() + wait)
+        if time.monotonic() >= deadline or attempt == 2:
+            raise ProviderError(status, wait)

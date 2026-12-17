@@ -1,4 +1,5 @@
 """Validate a single read-only T-SQL query against the live catalog."""
+import re
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
@@ -10,7 +11,38 @@ class InvalidQuery(ValueError):
     pass
 
 
-def guard_sql(sql, catalog):
+def name_results(tree):
+    # Dictionary cursors require distinct column names.
+    used = set()
+    for index, item in enumerate(list(tree.selects), 1):
+        if item.is_star:
+            continue
+        name = item.alias or (item.name if isinstance(item, exp.Column) else "")
+        if not name or name.casefold() in used:
+            base = name or (item.key.title() if isinstance(item, exp.AggFunc) else "Value")
+            name = base
+            suffix = index
+            while name.casefold() in used:
+                name = f"{base}_{suffix}"
+                suffix += 1
+            item.replace(exp.alias_(item.unalias().copy(), name, quoted=True))
+        used.add(name.casefold())
+
+
+def exclude_unassigned(tree, question):
+    if re.search(r"\b(unassigned|missing|null|unknown|unallocated|without|unattributed)\b",
+                 question, re.I):
+        return
+    for select in tree.find_all(exp.Select):
+        group = select.args.get("group")
+        if not group or not select.args.get("order") or not select.args.get("limit"):
+            continue
+        for key in group.expressions:
+            if isinstance(key, exp.Column) and key.name.lower().endswith("id"):
+                select.where(key.copy().is_(exp.Null()).not_(), copy=False)
+
+
+def guard_sql(sql, catalog, question=""):
     try:
         statements = sqlglot.parse(sql, read="tsql")
         if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.SetOperation)):
@@ -36,6 +68,8 @@ def guard_sql(sql, catalog):
         if not any(isinstance(node, (exp.Column, exp.Star, exp.AggFunc, exp.Exists))
                    for projection in tree.selects for node in projection.walk()):
             raise InvalidQuery("Select a real column or aggregate.")
+        exclude_unassigned(tree, question)
+        name_results(tree)
         qualify(tree.copy(), dialect="tsql", schema=schema, infer_schema=False,
                 validate_qualify_columns=True, quote_identifiers=False)
         # Execute the parsed statement, never trailing or unparsed model text.

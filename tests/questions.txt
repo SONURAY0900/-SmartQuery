@@ -17,7 +17,7 @@ Count orders over 90|COUNT(*) AS N FROM Sales.SalesOrderHeader WHERE TotalDue>90
 What did customers spend altogether?|SUM(TotalDue) AS Total FROM Sales.SalesOrderHeader|270
 Find the earliest order date|MIN(OrderDate) AS FirstOrder FROM Sales.SalesOrderHeader|2023-12-01
 When was our most recent sale?|MAX(OrderDate) AS Recent FROM Sales.SalesOrderHeader|2024-02-01
-Top 5 salespeople by total sales, show their IDs|TOP (5) SalesPersonID,SUM(TotalDue) AS Amount FROM Sales.SalesOrderHeader GROUP BY SalesPersonID ORDER BY Amount DESC|7,170;8,100
+Top 5 salespeople by total sales, show their IDs|TOP (5) SalesPersonID,SUM(TotalDue) AS Amount FROM Sales.SalesOrderHeader WHERE SalesPersonID IS NOT NULL GROUP BY SalesPersonID ORDER BY Amount DESC|7,170;8,100
 How many units were sold?|SUM(OrderQty) AS Units FROM Sales.SalesOrderDetail|6
 Which product IDs sold at least three units?|ProductID FROM Sales.SalesOrderDetail GROUP BY ProductID HAVING SUM(OrderQty)>=3 ORDER BY ProductID|1;2
 How many distinct products sold?|COUNT(DISTINCT ProductID) AS N FROM Sales.SalesOrderDetail|2

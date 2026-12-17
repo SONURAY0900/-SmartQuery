@@ -16,7 +16,7 @@ except ImportError:
     sys.modules["pymssql"] = SimpleNamespace(Error=type("DatabaseError", (Exception,), {}))
 
 from app import main, orchestrator as pipeline
-from app.agents import generator, explainer
+from app.agents import generator
 from app.schema_loader import Catalog
 from app.sql_guard import InvalidQuery, guard_sql
 
@@ -60,7 +60,6 @@ def api(monkeypatch):
     monkeypatch.setattr(pipeline, "load_schema", lambda: CAT)
     monkeypatch.setattr(main, "save_history", Mock())
     monkeypatch.setattr(generator, "call_llm", Mock())
-    monkeypatch.setattr(explainer, "call_llm", Mock(return_value="1. **Read** the data."))
     yield generator.call_llm
     db.close()
 
@@ -80,7 +79,7 @@ def test_questions(api, question, completion, expected):
         if table+" " in completion+" ":
             assert table+"(" in prompt
     result = response.json()
-    assert result["explanation"] == ["Read the data."]
+    assert result["explanation"][0].startswith("Read ")
     def fmt(value):
         return f"{value:g}" if isinstance(value,float) else str(value)
     assert ";".join(",".join(map(fmt, row.values())) for row in result["data"]) == expected
@@ -133,9 +132,9 @@ def test_non_answers(api, answer):
     assert main.save_history.call_args.args[3] == "error"
 
 
-def test_optional_explanation(api):
+def test_optional_explanation(api, monkeypatch):
     api.return_value = "SELECT Name FROM Production.Product"
-    explainer.call_llm.side_effect = TimeoutError()
+    monkeypatch.setattr(pipeline, "explain_sql", Mock(side_effect=TimeoutError()))
     data = ask("List products").json()
     assert data["data"] and data["explanation"] == []
 
@@ -188,3 +187,91 @@ def test_provider_failure(api):
 def test_history_failure(monkeypatch):
     monkeypatch.setattr(main,"get_connection",Mock(side_effect=ConnectionError()))
     assert client.get("/api/history").status_code == 500
+
+
+def test_auto_alias_count(api):
+    api.return_value = "SELECT COUNT(*) FROM Sales.Customer"
+    result = ask("How many customers?").json()
+    assert result["data"] == [{"Count": 3}]
+    assert " AS " in result["sql"]
+
+
+def test_duplicate_alias(api):
+    api.return_value = "SELECT MIN(ListPrice) AS Price, MAX(ListPrice) AS Price FROM Production.Product"
+    result = ask("price range").json()
+    assert list(result["data"][0].values()) == [10, 100]
+
+
+def test_unknown_field_note(api):
+    api.return_value = "UNAVAILABLE Sorry, I couldn't find a warranty column. Try asking about prices."
+    result = ask("Warranty period for each product?")
+    assert result.status_code == 422 and "warranty column" in result.json()["message"]
+    assert "AdventureWorks 2016" in result.text and api.call_count == 2
+
+
+def test_requested_table():
+    catalog = Catalog({f"dbo.Item{i}": {f"Field{j}":"int" for j in range(50)}
+                       for i in range(100)}, [])
+    assert "dbo.Item99(" not in catalog.describe("Items")
+    assert "dbo.Item99(" in catalog.describe("Items", True, "dbo.Item99")
+
+
+def test_unnamed_driver_error(api, monkeypatch):
+    error = type("ColumnsWithoutNamesError", (pipeline.pymssql.Error,), {})
+    api.return_value = "SELECT COUNT(*) FROM Sales.Customer"
+    database = Mock(side_effect=[error([0]), [{"Count": 3}]])
+    monkeypatch.setattr(pipeline, "execute_sql", database)
+    assert ask("count customers").status_code == 200
+    assert database.call_count == 2
+
+
+def test_non_numeric_driver_error(api, monkeypatch):
+    api.return_value = "SELECT COUNT(*) FROM Sales.Customer"
+    monkeypatch.setattr(pipeline, "execute_sql", Mock(side_effect=pipeline.pymssql.Error([0])))
+    assert ask("count customers").status_code == 503
+
+
+def test_rank_ignores_unassigned():
+    sql = ("SELECT TOP 5 SalesPersonID, SUM(TotalDue) AS Revenue FROM Sales.SalesOrderHeader "
+           "GROUP BY SalesPersonID ORDER BY Revenue DESC")
+    checked = guard_sql(sql, CAT, "Rank salespeople")
+    assert "WHERE" in checked and "IS NULL" in checked
+    assert "WHERE" not in guard_sql(sql, CAT, "Rank including unassigned sales")
+
+
+def test_provider_cooldown(monkeypatch, caplog):
+    from app import llm_client as llm
+    monkeypatch.setattr(llm, "GROQ_API_KEY", "test")
+    monkeypatch.setattr(llm, "_cooldowns", {})
+    limited = Mock(status_code=429, headers={"Retry-After": "30"})
+    success = Mock(status_code=200)
+    success.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+    post = Mock(side_effect=[limited, success, success])
+    monkeypatch.setattr(llm.requests, "post", post)
+    for _ in range(2):
+        assert llm.call_llm("primary", "private prompt") == "ok"
+    assert "429" in caplog.text and "private prompt" not in caplog.text
+    assert "primary" in llm._cooldowns
+    assert post.call_count == 3
+
+
+def test_both_models_limited(monkeypatch):
+    from app import llm_client as llm
+    monkeypatch.setattr(llm, "GROQ_API_KEY", "test")
+    monkeypatch.setattr(llm, "_cooldowns", {})
+    post = Mock(return_value=Mock(status_code=429, headers={"Retry-After":"90"}))
+    monkeypatch.setattr(llm.requests, "post", post)
+    with pytest.raises(llm.ProviderError) as error:
+        llm.call_llm("primary","question")
+    assert post.call_count == 2 and error.value.retry_after == 90
+
+
+def test_provider_bad_key(monkeypatch):
+    from app import llm_client as llm
+    monkeypatch.setattr(llm, "GROQ_API_KEY", "test")
+    monkeypatch.setattr(llm, "_cooldowns", {})
+    post = Mock(return_value=Mock(status_code=401, headers={}))
+    monkeypatch.setattr(llm.requests, "post", post)
+    with pytest.raises(llm.ProviderError) as error:
+        llm.call_llm("primary","question")
+    assert error.value.status == 401 and post.call_count == 1

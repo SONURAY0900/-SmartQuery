@@ -22,6 +22,13 @@ RELATED = (
     "vendors suppliers purchasing purchases",
     "year month quarter date",
     "name person",
+    "salesperson salespeople representative salespersonid sales",
+    "assignments departments employee history",
+    "warehouse location stock inventory",
+    "orders ordered detail header",
+    "units quantity qty sold",
+    "line item detail",
+    "price priced expensive costs listprice",
     "region territory country geography",
 )
 
@@ -31,7 +38,7 @@ class Catalog:
     columns: dict
     links: list
 
-    def describe(self, question, expanded=False):
+    def describe(self, question, expanded=False, requested=''):
         terms = words(question)
         related = set()
         for group in RELATED:
@@ -47,28 +54,42 @@ class Catalog:
             return (5 * overlap(words(name)) + overlap(words(schema))
                     + 2 * overlap(fields))
 
-        ranked = sorted(self.columns, key=lambda t: (-score(t), t))
+        priorities = {}
+        for t in self.columns:
+            short = t.split(".", 1)[1].lower()
+            priority = score(t)
+            if t.lower() in requested.lower() or short in requested.lower().split():
+                priority += 1000
+            if short in terms:
+                priority += 12
+            if short.startswith("v") and short not in terms:
+                priority -= 6
+            priorities[t] = priority
+        ranked = sorted(self.columns, key=lambda t: (-priorities[t], t))
         # Pull connecting tables forward, even when their names aren't in the question.
         neighbors = defaultdict(set)
         for a, _, b, _ in self.links:
             neighbors[a].add(b)
             neighbors[b].add(a)
-        anchors = {t for t in ranked[:6] if score(t)}
+        anchors = {t for t in ranked[:6] if priorities[t] > 0}
         bridges = {t for t in ranked if len(neighbors[t] & anchors) >= 2}
         ranked.sort(key=lambda t: 0 if t in anchors else 1 if t in bridges else 2)
 
-        remaining = 24000 if expanded else 11500
+        remaining = 4700 if expanded else 1850
         selected = set()
         lines = []
         for table in ranked:
             line = table + "(" + ",".join(self.columns[table]) + ")"
-            if len(line) + 1 <= remaining:
+            if not selected or len(line) + 1 <= remaining:
                 lines.append(line)
                 selected.add(table)
                 remaining -= len(line) + 1
         for a, x, b, y in self.links:
             if a in selected and b in selected:
                 lines.append(f"{a}.{x} = {b}.{y}")
+        others = [t for t in ranked if t not in selected]
+        if others:
+            lines.append("Other tables (names only): " + ", ".join(others[:100]))
         return "\n".join(lines)
 
 
