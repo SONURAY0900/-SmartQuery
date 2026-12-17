@@ -79,6 +79,7 @@ def orchestrate(question):
             feedback = str(exc)
         except InvalidQuery as exc:
             feedback = str(exc)
+            requested = feedback
         except pymssql.Error as exc:
             code = exc.args[0] if exc.args else None
             if type(exc).__name__ == "ColumnsWithoutNamesError":

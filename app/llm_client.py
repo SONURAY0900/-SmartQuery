@@ -49,7 +49,7 @@ def call_llm(model, prompt, *, optional=False):
             ready = min(models, key=lambda m: max(now, _cooldowns.get(m, 0)))
             delay = max(0, _cooldowns.get(ready, 0) - now)
         if delay:
-            if optional or delay > 10 or now + delay >= deadline:
+            if optional or delay > 25 or now + delay >= deadline:
                 raise ProviderError(429, math.ceil(delay))
             time.sleep(delay)
         payload["model"] = ready

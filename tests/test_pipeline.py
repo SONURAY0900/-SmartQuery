@@ -310,3 +310,15 @@ def test_friendly_note_after_invalid_alias(api):
                        "UNAVAILABLE Sorry, I couldn't find a sustainability index in the product data."]
     response = ask("List sustainability index by product")
     assert response.status_code == 422 and "sustainability index" in response.text
+
+
+def test_identifier_key_is_valid(api):
+    api.return_value = "SELECT BusinessEntityID AS EmployeeKey FROM HumanResources.Employee"
+    assert ask("List employees by employee key").status_code == 200
+
+
+def test_retry_identifies_column_owner(api):
+    api.side_effect = ["SELECT JobTitle FROM HumanResources.Department",
+                       "SELECT DISTINCT JobTitle FROM HumanResources.Employee"]
+    assert ask("List job titles").status_code == 200
+    assert "HumanResources.Employee.JobTitle" in api.call_args.args[1]

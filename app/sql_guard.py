@@ -28,6 +28,9 @@ def check_field_aliases(tree, question, catalog):
             continue
         tokens = words(source.name)
         alias = words(item.alias)
+        if "id" in tokens and "key" in alias:
+            # "Employee key" is a legitimate label for the employee's ID.
+            tokens.add("key")
         if tokens & alias:
             continue
         for group in RELATED:
@@ -107,4 +110,12 @@ def guard_sql(sql, catalog, question=""):
         # Execute the parsed statement, never trailing or unparsed model text.
         return tree.sql(dialect="tsql", comments=False) + ";"
     except SqlglotError as exc:
-        raise InvalidQuery(str(exc)[:300]) from exc
+        detail = str(exc)[:300]
+        missing = re.search(r"(?i)(?:unknown column: |column [\x27\x22])(?:\w+\.)?(\w+)", detail)
+        if missing:
+            field = missing[1].casefold()
+            matches = [f"{t}.{c}" for t, cols in catalog.columns.items()
+                       for c in cols if c.casefold() == field]
+            if matches:
+                detail += ". Use only these catalog matches with valid aliases: " + ", ".join(matches[:8])
+        raise InvalidQuery(detail) from exc
