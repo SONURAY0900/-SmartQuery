@@ -1,0 +1,15 @@
+<div class="db-pill"><div class="db-dot" style="background:currentColor"></div><span>Checking</span></div>
+<script>
+async function checkDatabase(){
+  const dot=document.querySelector('.db-dot');
+  let online=false;
+  try {
+    const res=await fetch('/api/health',{cache:'no-store'});
+    online=res.ok && (await res.json()).connected===true;
+  } catch {}
+  dot.style.background=online?'':'var(--red)';
+  dot.nextElementSibling.textContent=online?'Connected':'Unavailable';
+}
+checkDatabase();
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checkDatabase(); });
+</script>

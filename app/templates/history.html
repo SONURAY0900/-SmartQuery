@@ -198,7 +198,7 @@ footer p b{color:var(--ink2);font-weight:500;}
     <span class="topbar-tag">AdventureWorks</span>
   </div>
   <div class="topbar-right">
-    <div class="db-pill"><div class="db-dot"></div><span>Connected</span></div>
+    {% include 'connection.html' %}
     <a href="/" class="nav-link">← Back to App</a>
     <a href="/about" class="nav-link">About</a>
     <div class="theme-toggle" onclick="toggleTheme()" title="Switch theme">
@@ -323,6 +323,7 @@ async function loadHistory(){
   try{
     const res = await fetch('/api/history');
     const data = await res.json();
+    if(!res.ok) throw new Error("History unavailable");
     allEntries = data.entries || [];
     document.getElementById('loadingWrap').style.display='none';
     renderList();
@@ -371,8 +372,8 @@ function renderList(){
          <div class="sql-pre"><code>${highlightSQL(entry.sql)}</code></div>
          ${renderTable(entry.data)}
          <div class="card-actions">
-           <a href="/" class="btn-rerun" onclick="rerun(event,'${entry.query.replace(/'/g,"\\'")}')">▶ Re-run Query</a>
-           <button class="btn-copy" onclick="copySQL(this,'${entry.sql.replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,' ')}')">Copy SQL</button>
+           <a href="/" class="btn-rerun">▶ Re-run Query</a>
+           <button class="btn-copy">Copy SQL</button>
          </div>`
       : `<div class="sql-label">No SQL generated for this entry.</div>`;
 
@@ -386,6 +387,8 @@ function renderList(){
       </div>
       <div class="card-body">${sqlBlock}</div>`;
 
+    card.querySelector('.btn-rerun')?.addEventListener('click',e=>rerun(e,entry.query));
+    card.querySelector('.btn-copy')?.addEventListener('click',e=>copySQL(e.currentTarget,entry.sql));
     list.appendChild(card);
   });
 }
